@@ -127,7 +127,7 @@ async function checkOrder(env, o) { await record(env, o, await dm.lookUp(env, o,
 async function refreshCatalogue(env) {
   const c = await dm.catalogue(env)
   const n = (c.data ? await db(env, 'sync_products', { p_kind: 'data', p_items: c.data }) : 0) + (c.checker ? await db(env, 'sync_products', { p_kind: 'checker', p_items: c.checker }) : 0)
-  return { count: n, note: c.note }
+  return { count: n, note: c.note, left: c.left }
 }
 
 // Runs every minute. The numbers keep it inside Cloudflare's free limit of 50 outside calls per run.

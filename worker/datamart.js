@@ -10,8 +10,8 @@ const NAMES = Object.fromEntries(Object.entries(NETWORKS).map(([a, b]) => [b, a]
 const pesewas = v => Math.round(Number(v) * 100)
 
 async function call(env, path, { method = 'GET', body, key } = {}) {
-  const headers = { 'Content-Type': 'application/json', 'X-API-Key': env.DATAMART_API_KEY || '' }
-  if (env.DATAMART_API_SECRET) headers['X-API-Secret'] = env.DATAMART_API_SECRET
+  const headers = { 'Content-Type': 'application/json', 'X-API-Key': (env.DATAMART_API_KEY || '').trim() }
+  if (env.DATAMART_API_SECRET) headers['X-API-Secret'] = env.DATAMART_API_SECRET.trim()
   if (key) headers['X-Idempotency-Key'] = key
   try {
     const r = await fetch((env.DATAMART_HOST || HOST) + path, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(25000) })
@@ -20,7 +20,7 @@ async function call(env, path, { method = 'GET', body, key } = {}) {
   } catch (e) { return { http: 0, json: null, ok: false, lost: true } }
 }
 
-export const supplierRef = (env, o) => (env.DATAMART_REF_PREFIX || '') + o.ref
+export const supplierRef = (env, o) => (env.DATAMART_REF_PREFIX || '').trim() + o.ref
 
 function judge(r) {
   const text = String(r.json?.message || '').slice(0, 250), code = r.json?.code || ''
@@ -84,12 +84,30 @@ export async function balance(env) {
   return r.ok ? { balance: Number(r.json.data.balance) } : { note: r.http === 0 ? 'DataMart could not be reached.' : judge(r).message || `DataMart answered ${r.http}` }
 }
 
+// Says in plain words why DataMart did not send something, for the administrator.
+function why(env, r) {
+  const code = r.json?.code || '', text = String(r.json?.message || '').slice(0, 200), said = ` (DataMart said: ${[r.http, code, text].filter(Boolean).join(' ')})`
+  if (!(env.DATAMART_API_KEY || '').trim()) return 'DATAMART_API_KEY is not in Cloudflare yet. Add it under Settings, Variables and Secrets, then deploy.'
+  if (r.http === 0) return 'DataMart could not be reached. Try again in a minute.'
+  if (/IP_NOT_ALLOWED/.test(code)) return 'The IP allow-list is on for your DataMart key. Turn it off on DataMart, API Keys.' + said
+  if (/RULE/.test(code)) return 'Your DataMart key has a rule that this app did not meet. Check that DATAMART_API_SECRET and DATAMART_REF_PREFIX in Cloudflare match API rules on DataMart.' + said
+  if (r.http === 401 || r.http === 403) return 'DataMart did not accept the key. Check DATAMART_API_KEY in Cloudflare. A new key on DataMart stops the old one.' + said
+  if (r.http === 429) return 'DataMart is busy. Try again in a minute.' + said
+  return 'DataMart did not send its list.' + said
+}
+// DataMart sometimes puts an impossible price on a bundle (Telecel 5GB was 5e+31 on Dec 31 2026). Such a line, or one with no
+// size or price, is left out, and one line is kept for each size, so that one odd line cannot stop the whole list.
+const fair = p => p.cost > 0 && p.cost <= 1000000 // up to GHS 10,000
+const tidy = list => [...new Map(list.filter(p => p.code && p.code !== 'undefined' && fair(p)).map(p => [p.network + ' ' + p.code, p])).values()]
 export async function catalogue(env) {
   const [a, b] = await Promise.all([call(env, '/api/developer/data-packages'), call(env, '/api/checkers/products')])
-  const data = !a.ok ? null : Object.entries(a.json.data).flatMap(([net, list]) => !NAMES[net] ? [] : list.map(p => (
-    { network: NAMES[net], name: `${NAMES[net]} ${p.capacity}GB`, code: String(p.capacity), cost: pesewas(p.price), sort: Number(p.capacity), in_stock: p.inStock !== false })))
-  const checker = !b.ok ? null : b.json.data.map(p => ({ network: 'WAEC', name: p.name + ' result checker', code: p.name, cost: pesewas(p.price), in_stock: !!p.inStock }))
-  return { data, checker, note: a.ok && b.ok ? '' : judge(a.ok ? b : a).message || 'DataMart did not send its list.' }
+  const packs = !a.ok ? [] : Array.isArray(a.json.data) ? a.json.data : Object.entries(a.json.data || {}).flatMap(([net, l]) => Array.isArray(l) ? l.map(p => ({ ...p, network: net })) : [])
+  const all = packs.filter(p => NAMES[p.network]).map(p => (
+    { network: NAMES[p.network], name: `${NAMES[p.network]} ${p.capacity}GB`, code: String(p.capacity), cost: pesewas(p.price), sort: Number(p.capacity) || 0, in_stock: p.inStock !== false }))
+  const data = a.ok ? tidy(all) : null, left = all.filter(p => p.code !== 'undefined' && !fair(p)).map(p => p.name)
+  const checker = !b.ok ? null : tidy((Array.isArray(b.json.data) ? b.json.data : []).map(p => ({ network: 'WAEC', name: p.name + ' result checker', code: String(p.name), cost: pesewas(p.price), in_stock: !!p.inStock })))
+  const notes = [!a.ok ? 'Data bundles: ' + why(env, a) : !data.length ? 'Data bundles: DataMart accepted the key but its list was empty.' : '', !b.ok ? 'Result checkers: ' + why(env, b) : !checker.length ? 'Result checkers: DataMart accepted the key but its list was empty.' : '']
+  return { data, checker, left, note: !a.ok && !b.ok && why(env, a) === why(env, b) ? why(env, a) : notes.filter(Boolean).join(' ') }
 }
 
 // Numbers MTN is likely to refuse. Nothing is charged. If DataMart is busy we simply do not warn.
