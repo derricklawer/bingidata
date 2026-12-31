@@ -1,0 +1,13 @@
+{
+  // Cloudflare settings. "name" must match the name you give the app in Cloudflare.
+  "name": "bingidata",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "keep_vars": true,
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  // Every minute: send waiting orders, ask DataMart about open ones, look for payments that came in late.
+  "triggers": { "crons": ["* * * * *"] },
+  // At most 30 tries a minute from one place for buying without an account, tracking and payments.
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "4101", "simple": { "limit": 30, "period": 60 } }],
+  "observability": { "enabled": true }
+}

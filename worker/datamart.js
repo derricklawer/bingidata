@@ -1,0 +1,100 @@
+// The only file that talks to DataMart (https://beta.datamartgh.shop/api-doc).
+// Every function answers { result, ... } where result is one of:
+//   'ok'      DataMart took the order
+//   'refused' DataMart said no, nothing was bought, and trying again will not help
+//   'later'   DataMart said no for now (their wallet is low, busy, key problem). Nothing was bought
+//   'unsure'  No clear answer. It MAY have been bought, so it must never be refunded or re-bought with a new key
+const HOST = 'https://api.datamartgh.shop'
+export const NETWORKS = { MTN: 'YELLO', Telecel: 'TELECEL', AT: 'AT_PREMIUM' }
+const NAMES = Object.fromEntries(Object.entries(NETWORKS).map(([a, b]) => [b, a]))
+const pesewas = v => Math.round(Number(v) * 100)
+
+async function call(env, path, { method = 'GET', body, key } = {}) {
+  const headers = { 'Content-Type': 'application/json', 'X-API-Key': env.DATAMART_API_KEY || '' }
+  if (env.DATAMART_API_SECRET) headers['X-API-Secret'] = env.DATAMART_API_SECRET
+  if (key) headers['X-Idempotency-Key'] = key
+  try {
+    const r = await fetch((env.DATAMART_HOST || HOST) + path, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(25000) })
+    let json = null; try { json = await r.json() } catch { /* not JSON */ }
+    return { http: r.status, json, ok: r.ok && json?.status === 'success' }
+  } catch (e) { return { http: 0, json: null, ok: false, lost: true } }
+}
+
+export const supplierRef = (env, o) => (env.DATAMART_REF_PREFIX || '') + o.ref
+
+function judge(r) {
+  const text = String(r.json?.message || '').slice(0, 250), code = r.json?.code || ''
+  if (r.ok) return { result: 'ok' }
+  if (!r.json || r.http === 0 || r.http >= 500 && code !== 'AUTH_BACKEND_UNAVAILABLE' || r.http < 400 || code === 'REQUEST_IN_PROGRESS' || r.http === 409) return { result: 'unsure', message: text || 'No clear answer from DataMart' }
+  if (/duplicate|already (exists|used|been used)|must be unique/i.test(text)) return { result: 'unsure', message: text }
+  if (r.json.requiredAmount != null || /insufficient|not enough/i.test(text + code)) return { result: 'later', message: 'Your DataMart wallet is too low. Top it up and waiting orders go out by themselves.' }
+  if ([401, 403, 429, 503].includes(r.http)) return { result: 'later', message: `DataMart did not accept the request (${code || r.http}): ${text}` }
+  return { result: 'refused', message: text || `DataMart error ${r.http}` }
+}
+
+const STATUS = { completed: 'completed', failed: 'failed', refunded: 'failed', cancelled: 'failed' } // pending, waiting, processing: still on its way
+const cards = d => (d.cards || [d]).filter(c => c.serialNumber || c.pin).map(c => ({ serial: c.serialNumber, pin: c.pin }))
+
+export async function sendOrder(env, o, sms) {
+  const ref = supplierRef(env, o)
+  if (o.kind === 'data') {
+    const r = await call(env, '/api/developer/purchase', { method: 'POST', key: `${ref}-${o.attempt}`,
+      body: { phoneNumber: o.phone, network: NETWORKS[o.network], capacity: o.supplier_code, gateway: 'wallet', ref } })
+    const j = judge(r); if (j.result !== 'ok') return j
+    const d = r.json.data || {}
+    return { result: 'ok', status: STATUS[d.orderStatus] || 'processing', supplier_ref: d.orderReference || ref, message: d.orderStatus || '', cost: d.price != null ? pesewas(d.price) : null, balance: d.balanceAfter }
+  }
+  const body = { checkerType: o.supplier_code, phoneNumber: o.phone, ref, skipSms: !sms }, many = o.qty > 1
+  const r = await call(env, many ? '/api/checkers/bulk-purchase' : '/api/checkers/purchase', { method: 'POST', key: `${ref}-${o.attempt}`, body: many ? { ...body, quantity: o.qty } : body })
+  const j = judge(r); if (j.result !== 'ok') return j
+  const d = r.json.data || {}, c = cards(d)
+  if (c.length < o.qty) return { result: 'unsure', message: 'DataMart answered without all the card numbers. Look on DataMart.' }
+  return { result: 'ok', status: 'completed', supplier_ref: d.reference || d.cards?.[0]?.reference || ref, message: '', codes: c, cost: d.totalCost ?? d.price ? pesewas(d.totalCost ?? d.price) : null, balance: d.balanceAfter }
+}
+
+// Finds out what happened to an order that was sent before.
+export async function lookUp(env, o, sms) {
+  if (o.kind === 'data') {
+    // Same key, so DataMart gives back its first answer and does not charge twice (they remember keys for 24 hours).
+    if (o.status === 'check') return sendOrder(env, o, sms)
+    const r = await call(env, '/api/developer/order-status/' + encodeURIComponent(o.supplier_ref))
+    if (!r.ok) return { result: 'unsure' }
+    return { result: 'ok', status: STATUS[r.json.data.orderStatus] || 'processing', supplier_ref: o.supplier_ref, message: r.json.data.orderStatus }
+  }
+  const ref = supplierRef(env, o), r = await call(env, '/api/checkers/order-status/' + encodeURIComponent(ref))
+  if (r.ok) {
+    const c = cards(r.json.data)
+    if (c.length >= o.qty) return { result: 'ok', status: 'completed', supplier_ref: r.json.data.reference || ref, message: '', codes: c }
+    return { result: 'unsure', message: 'Bought on DataMart, but the cards could not be read back. Look on DataMart.' }
+  }
+  if (r.http === 404) {
+    const v = await call(env, '/api/checkers/validate-reference', { method: 'POST', body: { reference: ref } })
+    if (v.ok && v.json.data.available === true && v.json.data.exists === false) return { result: 'later', message: '' } // never bought: safe to send again
+  }
+  return { result: 'unsure', message: o.message || 'No clear answer from DataMart' }
+}
+
+export async function cancel(env, supplier_ref) {
+  const r = await call(env, '/api/developer/cancel-order', { method: 'POST', body: { reference: supplier_ref, reason: 'Customer asked' } })
+  return r.ok && r.json.data?.orderStatus === 'cancelled'
+}
+
+export async function balance(env) {
+  const r = await call(env, '/api/developer/balance')
+  return r.ok ? { balance: Number(r.json.data.balance) } : { note: r.http === 0 ? 'DataMart could not be reached.' : judge(r).message || `DataMart answered ${r.http}` }
+}
+
+export async function catalogue(env) {
+  const [a, b] = await Promise.all([call(env, '/api/developer/data-packages'), call(env, '/api/checkers/products')])
+  const data = !a.ok ? null : Object.entries(a.json.data).flatMap(([net, list]) => !NAMES[net] ? [] : list.map(p => (
+    { network: NAMES[net], name: `${NAMES[net]} ${p.capacity}GB`, code: String(p.capacity), cost: pesewas(p.price), sort: Number(p.capacity), in_stock: p.inStock !== false })))
+  const checker = !b.ok ? null : b.json.data.map(p => ({ network: 'WAEC', name: p.name + ' result checker', code: p.name, cost: pesewas(p.price), in_stock: !!p.inStock }))
+  return { data, checker, note: a.ok && b.ok ? '' : judge(a.ok ? b : a).message || 'DataMart did not send its list.' }
+}
+
+// Numbers MTN is likely to refuse. Nothing is charged. If DataMart is busy we simply do not warn.
+export async function doubtful(env, phones) {
+  if (!phones.length) return []
+  const r = await call(env, '/api/developer/verify-number/bulk', { method: 'POST', body: { numbers: phones.slice(0, 100) } })
+  return r.ok ? (r.json.results || []).filter(x => x.accepted === false).map(x => x.normalized || x.number) : []
+}
