@@ -74,6 +74,21 @@ export function Paid({ payRef, me, refresh, go, drop }) {
     <Bad>{error}</Bad><button className="main" onClick={() => { if (open) { drop?.(); return go('store') } go(v?.order || joined || !me ? 'buy' : 'wallet') }}>{open ? 'Set up my store' : joined ? 'Go to BINGIDATA' : v?.order || !me ? 'Buy again' : 'Go to my wallet'}</button></div>
 }
 
+// People who sign in by phone have no email yet. Paystack needs one for the receipt.
+export function Finish({ me, refresh }) {
+  const [name, setName] = useState(me.full_name), [email, setEmail] = useState(''), [error, setError] = useState('')
+  const save = async () => { setError(''); if (name.trim().length < 3) return setError('Enter your full name.'); if (!email.trim()) return setError('Enter a valid email address.'); try { await call('POST', 'me', { full_name: name, phone: me.phone, email }); await refresh() } catch (e) { setError(e.message) } }
+  return <div className="narrow"><h1>Finish your account</h1><p>You only do this once.</p><Field label="Full name"><input autoComplete="name" value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Email" hint="For your payment receipts. You still sign in with your phone number."><input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></Field><Bad>{error}</Bad><Go onClick={save}>Continue</Go><Go className="small wide" onClick={() => auth.signOut()}>Sign out</Go></div>
+}
+
+function Friends({ go }) {
+  const l = useLoad(() => call('GET', 'my/referrals')), d = l.data
+  if (!d || !d.bonus && !d.joined) return null
+  const link = `${location.origin.startsWith('http') ? location.origin : 'https://bingidata.example'}/?ref=${d.code}`
+  return <section className="box friends"><h2>Invite friends</h2>{d.bonus > 0 ? <><p>Earn {cedis(d.bonus)} for each friend who opens an account with your link and {d.need > 0 ? `buys ${cedis(d.need)} worth in all` : 'buys something'}.</p><div className="link-box"><code>{link}</code><Copy text={link} /></div><a className="button" href={`https://wa.me/?text=${encodeURIComponent('Buy cheap data bundles on BINGIDATA: ' + link)}`} target="_blank" rel="noreferrer">Share on WhatsApp</a></> : <p>No bonus is offered for new friends at the moment.</p>}
+    <dl className="sum"><div><dt>Friends who joined</dt><dd>{d.joined}</dd></div><div><dt>Bonuses earned</dt><dd>{d.paid}, {cedis(d.earned)}</dd></div></dl>{d.paid > 0 && <button className="small wide" onClick={() => go('earnings')}>Take out my bonuses</button>}</section>
+}
+
 export function Account({ me, shop, refresh, go }) {
   const [name, setName] = useState(me.full_name), [phone, setPhone] = useState(me.phone), [msg, setMsg] = useState(''), [error, setError] = useState(''), wa = shop.settings.whatsapp.replace(/\D/g, '').replace(/^0/, '233')
   const join = shop.settings.agent_fee || 0, charge = Math.ceil(join * shop.settings.fee_percent / 100), [joinError, setJoinError] = useState('')
@@ -82,7 +97,7 @@ export function Account({ me, shop, refresh, go }) {
     <section className="box"><h2>{me.role === 'customer' ? 'Become an agent' : me.role === 'subagent' ? 'You are a subagent' : 'You buy at agent prices'}</h2><p>{me.role === 'customer' ? 'Agents pay lower prices, open their own store with their own prices, and can have subagents.' : 'You can also connect your own website or app.'}</p>
       {me.role === 'customer' ? me.joining ? <p className="note">Your joining fee is paid. Your store opens as soon as BINGIDATA approves your request.</p> : join > 0 ? <><dl className="sum"><div><dt>Joining fee, paid once</dt><dd>{cedis(join)}</dd></div>{charge > 0 && <div><dt>Payment charge</dt><dd>{cedis(charge)}</dd></div>}</dl>{shop.settings.agent_approval && <p>BINGIDATA looks at your request after you pay. If it is refused, your money is sent back.</p>}<Bad>{joinError}</Bad><Go onClick={async () => { setJoinError(''); try { goPay(await call('POST', 'join', {})) } catch (e) { setJoinError(e.message) } }}>Pay {cedis(join + charge)} and become an agent</Go></> : wa ? <a className="button" href={`https://wa.me/${wa}?text=${encodeURIComponent('Hello BINGIDATA, I would like to become an agent. My account is ' + me.email)}`} target="_blank" rel="noreferrer">Ask on WhatsApp</a> : <p>Contact BINGIDATA support to ask.</p> : <button className="main" onClick={() => go('api')}>API keys and guide</button>}
       {me.role === 'customer' && me.earnings !== 0 && <button className="small wide" onClick={() => go('earnings')}>My earnings: {cedis(me.earnings)}</button>}
-      <Go className="small wide" onClick={() => auth.signOut()}>Sign out</Go></section></div></>
+      <Go className="small wide" onClick={() => auth.signOut()}>Sign out</Go></section><Friends go={go} /></div></>
 }
 
 export function Api() {

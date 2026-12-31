@@ -43,3 +43,4 @@ main{max-width:1152px;margin:0 auto;padding:28px 16px 48px;min-height:62vh}foote
 .sell td{vertical-align:middle}.sell input{width:92px;min-height:44px;padding:8px 10px;text-align:right}.sell td:first-child b{display:block}.gap{margin-top:36px}details summary{cursor:pointer;font-weight:650;padding:12px 0}
 @media(max-width:480px){.sell input{width:74px;padding:8px 7px}.sell th:nth-child(n+3){width:78px}}
 .small.strong{background:var(--gold);border-color:var(--gold);color:var(--navy)}
+.others{display:grid;gap:10px;margin:14px 0}.others p{margin:0;text-align:center;color:var(--soft)}.friends .button{display:inline-block;margin-bottom:14px}

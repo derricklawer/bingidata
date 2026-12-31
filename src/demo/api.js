@@ -10,7 +10,7 @@ const U = { ama: { id: 'ama', email: 'ama@example.com', full_name: 'Ama (example
 for (const u of Object.values(U)) u.earnings = 0
 const ST = { kofi: { slug: 'kofi-data-shop', name: 'Kofi Data Shop', whatsapp: '', notice: '', open: true, invite: 'example' }, esi: { slug: 'esi-bundles', name: 'Esi Bundles', whatsapp: '', notice: '', open: true, invite: 'x' } }, SP = {}, G = [], Y = []
 let shopOf = null
-const S = { support_phone: '', whatsapp: '', notice: '', shop_open: true, guest_buying: true, fee_percent: 0, min_topup: 500, supplier_sms: true, min_payout: 2000, payout_fee: 100, agent_fee: 5000, subagent_fee: 0, agent_approval: false }, J = []
+const S = { support_phone: '', whatsapp: '', notice: '', shop_open: true, guest_buying: true, fee_percent: 0, min_topup: 500, supplier_sms: true, min_payout: 2000, payout_fee: 100, agent_fee: 5000, subagent_fee: 0, agent_approval: false, referral_bonus: 200, referral_spend: 2000, google_sign_in: true, sms_sign_in: true }, J = []
 let O = [], E = [], K = [], who = 'ama', watch = null; const pays = {}
 const card = () => ({ serial: 'EXAMPLE' + (100 + Math.random() * 899 | 0), pin: '000000' + (1000 + Math.random() * 8999 | 0) })
 const order = (u, p, phone, qty, status, mins = 0) => { const o = { id: O.length + 1, ref: ref(), user: u, kind: p.kind, network: p.network, name: p.name, phone, qty, amount: (u && U[u].role !== 'customer' ? p.agent_price : p.price) * qty, cost: p.cost * qty, status, message: '', supplier_ref: 'GN-EXAMPLE', source: u ? 'web' : 'guest', codes: p.kind === 'checker' ? Array.from({ length: qty }, card) : null, created_at: ago(mins), updated_at: ago(mins), buyer: u ? U[u].full_name : 'Guest', email: u ? U[u].email : 'guest@example.com' }; O.push(o); return o }
@@ -26,6 +26,7 @@ const earn = (u, amount, kind, note, mins = 0) => { if (!amount) return; U[u].ea
 const sold = (u, p, phone, qty, mins, status = 'queued') => { const o = order('', p, phone, qty, status, mins); Object.assign(o, { store_id: u, store: ST[u].name, amount: storeP(u, p) * qty, seller_profit: (storeP(u, p) - cost(u, p)) * qty, parent_id: U[u].parent, parent_profit: U[u].parent ? (cost(u, p) - p.agent_price) * qty : 0 }); return o }
 const credit = (o, s = 1, m = 0) => { if (o.store_id) earn(o.store_id, s * o.seller_profit, s > 0 ? 'store' : 'back', `${o.name} for ${o.phone}`, m); if (o.parent_id) earn(o.parent_id, s * o.parent_profit, s > 0 ? 'team' : 'back', o.name, m) }
 { let m = 330; for (const [u, n, q] of [['kofi', 'MTN 10GB', 1], ['esi', 'MTN 5GB', 1], ['kofi', 'WAEC result checker', 2], ['kofi', 'Telecel 20GB', 1], ['esi', 'AT 10GB', 1], ['kofi', 'MTN 50GB', 1]]) { const p = by(n); credit(sold(u, p, '020000001' + q, q, m, 'completed'), 1, m); m -= 50 }
+  earn('ama', 200, 'referral', 'For inviting Yaw', 900); earn('ama', 200, 'referral', 'For inviting Efua', 300)
   earn('kofi', 4000, 'store', 'Earlier sales (example)', 400); Y.push({ id: 1, u: 'kofi', amount: 2500, phone: '0200000002', account_name: 'Kofi (example)', network: 'Telecel', fee: 100, status: 'asked', note: '', created_at: ago(20) }); earn('kofi', -2500, 'payout', 'To 0200000002', 20) }
 const later = o => setTimeout(() => { if (o.status === 'queued' ) o.status = o.kind === 'checker' ? 'completed' : 'processing'; if (o.status === 'completed') credit(o); else setTimeout(() => { if (o.status === 'processing') { o.status = 'completed'; credit(o) } }, 6000) }, 900)
 const refund = o => { if (o.status === 'completed') credit(o, -1); o.status = o.user ? 'refunded' : 'refund_due'; if (o.user) move(o.user, o.amount, 'refund', `Refund: ${o.name} for ${o.phone}`) }
@@ -45,6 +46,7 @@ const R = {
   'POST buy': b => { const l = b.items.map(i => [P.find(p => p.id === i.product_id), i]), t = l.reduce((a, [p, i]) => a + price(p) * (i.qty || 1), 0); if (t > U[who].balance) no('Your wallet does not have enough money for this. Add money first.'); return { refs: l.map(([p, i]) => { const o = order(who, p, i.phone, i.qty || 1, 'queued'); move(who, -o.amount, 'order', `${p.name} for ${i.phone}`); later(o); return o.ref }) } },
   'POST guest-buy': b => { const o = order('', P.find(p => p.id === b.product_id), b.phone, b.qty || 1, 'queued'); o.email = b.email; later(o); pays[o.ref] = { ref: o.ref, purpose: 'order', status: 'paid', amount: o.amount, o }; return { ref: o.ref } },
   'POST topup': b => { const r = ref(); move(who, b.amount, 'topup', 'Wallet top-up'); pays[r] = { ref: r, purpose: 'topup', status: 'paid', amount: b.amount }; return { ref: r } },
+  'GET my/referrals': () => ({ code: 'example' + who, bonus: S.referral_bonus, need: S.referral_spend, joined: who === 'ama' ? 3 : 0, paid: who === 'ama' ? 2 : 0, earned: who === 'ama' ? 400 : 0 }), 'POST referral': () => ({ counted: false }),
   'POST join': () => { const r = ref(), st = S.agent_approval ? 'paid' : 'open'; J.unshift({ ref: r, u: who, status: st, amount: S.agent_fee, paid_at: ago(0) }); if (st === 'open') U[who].role = 'agent'; pays[r] = { ref: r, purpose: 'joining', status: 'paid', amount: S.agent_fee, joining: st }; return { ref: r } },
   'GET admin/joinings': () => J.map(j => ({ ...j, full_name: U[j.u].full_name, email: U[j.u].email, phone: U[j.u].phone })), 'POST admin/joinings': b => { const j = J.find(x => x.ref === b.ref); j.status = b.yes ? 'open' : 'refund_due'; if (b.yes) U[j.u].role = 'agent' },
   'POST payment': b => { const y = pays[b.ref]; return { ...y, order: y.o && view(y.o) } },
@@ -62,7 +64,7 @@ const R = {
 }
 export async function call(method, path, body) { await new Promise(r => setTimeout(r, 60)); const [p, q] = path.split('?'); return structuredClone(await R[`${method} ${p}`](body, new URLSearchParams(q)) ?? { ok: true }) }
 const be = u => { who = u; watch(!!u) }
-export const auth = { watch: f => { watch = f; f(!!who); return () => {} }, signIn: async () => be('ama'), signUp: async () => { be('ama'); return true }, signOut: async () => be(''), forgot: async () => {}, newPassword: async () => {} }
+export const auth = { watch: f => { watch = f; f(!!who); return () => {} }, signIn: async () => be('ama'), signUp: async () => { be('ama'); return true }, google: async () => be('ama'), sendCode: async () => {}, useCode: async () => be('ama'), signOut: async () => be(''), forgot: async () => {}, newPassword: async () => {} }
 export const goPay = r => { location.hash = 'paid-' + r.ref }
 export const demoStore = () => shopOf
 const VIEWS = [['ama', 'Customer'], ['kofi', 'Agent'], ['store', 'Agent’s store'], ['boss', 'Administrator'], ['', 'Visitor']]

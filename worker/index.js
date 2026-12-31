@@ -1,4 +1,5 @@
 // BINGIDATA's server. It holds the secret keys; the app in the browser never sees them.
+import { sendCode } from './sms.js'
 import { SUPABASE_URL, SUPABASE_KEY } from '../src/config.js'
 import * as dm from './datamart.js'
 
@@ -18,6 +19,7 @@ const WORDS = {
   BELOW_YOUR_PRICE: 'A price is below what you pay. Prices must be the same or higher.', PRICE_TOO_HIGH: 'A price is more than 10 times the normal price. Check it.', NOT_ENOUGH_EARNINGS: 'You do not have that much in earnings.', NAME_NEEDED: 'Write the name on the mobile money account.',
   BAD_NETWORK: 'Choose the network of the mobile money number.', BAD_PAYOUT: 'That amount is below the smallest payout, or above GH₵ 50,000.', BAD_CODE: 'Paystack did not accept that code. Check it and try again.',
   NO_JOINING_FEE: 'There is no joining fee to pay. Contact BINGIDATA support to become an agent.', ALREADY_PAID: 'You have already paid. BINGIDATA is looking at your request.', PAY_FIRST: 'The joining fee must be paid first. Refresh the page.',
+  NEED_EMAIL: 'Add your email on the Account page first. Paystack sends the receipt there.',
   BAD_INVITE: 'This invitation no longer works. Ask the agent for a new link.', ALREADY_SELLING: 'This account is already an agent or subagent.',
   NUMBER_WARNING: 'The network may refuse this number. It could be a new SIM or not registered.', NEED_KEY: 'Send an X-Idempotency-Key header of 8 to 100 characters, a new one for each purchase.',
 }
@@ -166,7 +168,9 @@ async function buy(env, ctx, uid, items, key, source, sure = true) {
 const routes = {
   'GET shop': async ({ env, uid }) => db(env, 'shop', { p_user: uid }),
   'GET me': async ({ env, uid }) => db(env, 'whoami', { p_user: must(uid) }),
-  'POST me': async ({ env, uid, b }) => db(env, 'save_me', { p_user: must(uid), p_name: String(b.full_name || ''), p_phone: String(b.phone || '') }),
+  'POST me': async ({ env, uid, b }) => db(env, 'save_me', { p_user: must(uid), p_name: String(b.full_name || ''), p_phone: String(b.phone || ''), p_email: b.email ? mail(b.email) : '' }),
+  'GET my/referrals': async ({ env, uid }) => db(env, 'my_referrals', { p_user: must(uid) }),
+  'POST referral': async ({ env, uid, b }) => ({ counted: await db(env, 'claim_referral', { p_user: must(uid), p_code: String(b.code || '').slice(0, 40) }) }),
   'POST buy': async ({ env, uid, b, ctx }) => ({ refs: (await buy(env, ctx, must(uid), b.items, b.key, 'web', !!b.sure)).map(o => o.ref) }),
   // Signed in, but paying this order with mobile money instead of the wallet.
   'POST momo-buy': async ({ env, uid, b, origin, req }) => {
@@ -325,6 +329,7 @@ export default {
     const api = path.startsWith('v1/')
     try {
       let b = {}
+      if (req.method === 'POST' && path === 'hook/sms') return sendCode(env, req, (await req.text()).slice(0, 60000))
       if (req.method === 'POST') { const t = await req.text(); if (t.length > 60000) throw new Refuse('BAD_ITEMS', 413); try { b = JSON.parse(t || '{}') || {} } catch { throw new Refuse('BAD_ITEMS') } }
       if (api) return reply(await agentApi({ env, req, ctx, path: path.slice(3), b }))
       const work = routes[`${req.method} ${path}`]; if (!work) throw new Refuse('NOT_FOUND', 404)
