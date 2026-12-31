@@ -34,19 +34,20 @@ export function Bulk({ me, shop, refresh, go }) {
   const [net, setNet] = useState('MTN'), [text, setText] = useState(''), [error, setError] = useState(''), [done, setDone] = useState(''), [key, setKey] = useState(newKey), [warn, setWarn] = useState(null)
   const bundles = shop.products.filter(p => p.kind === 'data' && p.network === net)
   const lines = text.split('\n').map(t => t.trim()).filter(Boolean).map(t => { const m = t.match(/^([+\d][\d\s-]*?)[\s,;]+(\d+(?:\.\d+)?)\s*(?:gb)?$/i), p = m && bundles.find(b => b.name === `${net} ${Number(m[2])}GB`); return { t, phone: m && tidy(m[1]), p, bad: !m ? 'Write the number, a space, then the GB' : !phoneOk(m[1]) ? 'Check the phone number' : !p ? `No ${net} ${m[2]}GB bundle` : '' } })
-  const bad = lines.filter(l => l.bad).length, total = lines.reduce((a, l) => a + (l.bad ? 0 : l.p.price), 0)
+  const bad = lines.filter(l => l.bad).length, total = lines.reduce((a, l) => a + (l.bad ? 0 : l.p.price), 0), short = total > me.balance, fee = short ? Math.ceil(total * shop.settings.fee_percent / 100) : 0
   const edit = v => { setText(v); setKey(newKey()); setWarn(null); setDone(''); setError('') }
   async function send() {
     setError(''); if (lines.length > 100) return setError('Send at most 100 at a time.')
-    try { const r = await call('POST', 'buy', { key, sure: !!warn, items: lines.map(l => ({ product_id: l.p.id, phone: l.phone })) }); edit(''); setDone(`${r.refs.length} orders received.`); refresh() }
+    const items = lines.map(l => ({ product_id: l.p.id, phone: l.phone }))
+    try { if (short) return goPay(await call('POST', 'momo-buy', { items, sure: !!warn })); const r = await call('POST', 'buy', { key, sure: !!warn, items }); edit(''); setDone(`${r.refs.length} orders received.`); refresh() }
     catch (e) { if (e.code === 'NUMBER_WARNING') setWarn(e.numbers); else setError(e.message) }
   }
   return <><h1>Buy for many numbers</h1><div className="two"><section><div className="nets" role="radiogroup" aria-label="Network">{NETS.map(x => <button key={x} role="radio" aria-checked={x === net} className={'net ' + x} onClick={() => { setNet(x); setKey(newKey()); setWarn(null) }}>{x}</button>)}</div>
     <Field label="One number and its GB on each line" hint={'Sizes on sale: ' + (bundles.map(b => b.name.split(' ')[1]).join(', ') || 'none')}><textarea rows="10" value={text} onChange={e => edit(e.target.value)} placeholder={'0244123456 5\n0551234567 10'} /></Field></section>
     <section className="box"><h2>{lines.length} {lines.length === 1 ? 'number' : 'numbers'}</h2>{bad > 0 && <ul className="wrong">{lines.map((l, i) => l.bad && <li key={i}><b>{l.t}</b> {l.bad}</li>)}</ul>}
-      <dl className="sum"><div><dt>Total</dt><dd>{cedis(total)}</dd></div><div><dt>Your wallet</dt><dd>{cedis(me.balance)}</dd></div></dl>
-      {warn && <p className="note">The network may refuse {warn.join(', ')}. Take them out, or press Buy anyway. Refused orders are refunded.</p>}<Bad>{error}</Bad><Good>{done}</Good>
-      {total > me.balance ? <button className="main" onClick={() => go('wallet')}>Add money to your wallet</button> : <Go disabled={!lines.length || bad > 0} onClick={send}>{warn ? 'Buy anyway' : 'Buy all'}{total ? ' · ' + cedis(total) : ''}</Go>}
+      <dl className="sum"><div><dt>Total</dt><dd>{cedis(total)}</dd></div>{fee > 0 && <div><dt>Payment charge</dt><dd>{cedis(fee)}</dd></div>}<div><dt>Your wallet</dt><dd>{cedis(me.balance)}</dd></div></dl>
+      {short && <p className="note">Your wallet does not have enough for this. You can pay for all of it with mobile money now.</p>}{warn && <p className="note">The network may refuse {warn.join(', ')}. Take them out, or press Buy anyway. Refused orders are refunded.</p>}<Bad>{error}</Bad><Good>{done}</Good>
+      <Go disabled={!lines.length || bad > 0} onClick={send}>{warn ? 'Buy anyway · ' + cedis(total + fee) : short ? `Pay ${cedis(total + fee)} with mobile money` : 'Buy all' + (total ? ' · ' + cedis(total) : '')}</Go>{short && <button className="small wide" onClick={() => go('wallet')}>Add money to your wallet instead</button>}
       {done && <button className="small wide" onClick={() => go('orders')}>See my orders</button>}</section></div></>
 }
 
@@ -66,7 +67,7 @@ export function Paid({ payRef, me, refresh, go }) {
     {(!v || v.status === 'waiting') && <p>If you approved it on your phone, this takes a few seconds. You can also leave this page: your {v?.order ? 'order goes out' : 'money is added'} as soon as the payment arrives.</p>}
     {v?.status === 'mismatch' && <p>The amount paid does not match. Contact support with the reference {v.ref}.</p>}
     {v?.status === 'paid' && !v.order && <p>{cedis(v.amount)} is in your wallet.</p>}
-    {v?.order && v.status !== 'waiting' && <><ul className="rows"><li><OrderRow o={v.order} /><Cards codes={v.order.codes} /></li></ul><p>Keep this reference to track your order: <b>{v.order.ref}</b> <Copy text={v.order.ref} /></p></>}
+    {v?.order && v.status !== 'waiting' && <><ul className="rows"><li><OrderRow o={v.order} /><Cards codes={v.order.codes} /></li></ul><p>Keep this reference to track your order: <b>{v.order.ref}</b> <Copy text={v.order.ref} /></p>{v.count > 1 && <p>This is the first of the {v.count} orders you paid for. The rest are on the Orders page.</p>}{me && <button className="small wide" onClick={() => go('orders')}>See my orders</button>}</>}
     <Bad>{error}</Bad><button className="main" onClick={() => go(v?.order || !me ? 'buy' : 'wallet')}>{v?.order || !me ? 'Buy again' : 'Go to my wallet'}</button></div>
 }
 

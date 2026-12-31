@@ -150,9 +150,12 @@ async function warnNumbers(env, products, items, sure) {
   const bad = await dm.doubtful(env, [...new Set(items.filter(i => mtn.has(i.product_id)).map(i => i.phone))])
   if (bad.length) throw new Refuse('NUMBER_WARNING', 409, { numbers: bad })
 }
-async function buy(env, ctx, uid, items, key, source, sure = true) {
+const basket = items => {
   if (!Array.isArray(items) || !items.length || items.length > 100) throw new Refuse('BAD_ITEMS')
-  items = items.map(i => ({ product_id: whole(i.product_id), phone: cleanPhone(i.phone), qty: whole(i.qty ?? 1) }))
+  return items.map(i => ({ product_id: whole(i.product_id), phone: cleanPhone(i.phone), qty: whole(i.qty ?? 1) }))
+}
+async function buy(env, ctx, uid, items, key, source, sure = true) {
+  items = basket(items)
   if (!sure) await warnNumbers(env, (await db(env, 'shop', { p_user: uid })).products, items, false)
   const orders = await db(env, 'buy_with_wallet', { p_user: uid, p_items: items, p_key: String(key || ''), p_source: source })
   ctx.waitUntil(sendQueued(env, 8, orders.map(o => o.id)))
@@ -164,6 +167,12 @@ const routes = {
   'GET me': async ({ env, uid }) => db(env, 'whoami', { p_user: must(uid) }),
   'POST me': async ({ env, uid, b }) => db(env, 'save_me', { p_user: must(uid), p_name: String(b.full_name || ''), p_phone: String(b.phone || '') }),
   'POST buy': async ({ env, uid, b, ctx }) => ({ refs: (await buy(env, ctx, must(uid), b.items, b.key, 'web', !!b.sure)).map(o => o.ref) }),
+  // Signed in, but paying this order with mobile money instead of the wallet.
+  'POST momo-buy': async ({ env, uid, b, origin, req }) => {
+    must(uid); await slow(env, req)
+    const items = basket(b.items); if (!b.sure) await warnNumbers(env, (await db(env, 'shop', { p_user: uid })).products, items, false)
+    return payPage(env, await db(env, 'start_user_order', { p_user: uid, p_items: items }), origin)
+  },
   'POST guest-buy': async ({ env, b, origin, req }) => {
     await slow(env, req)
     const email = mail(b.email)
@@ -199,10 +208,10 @@ const routes = {
     await slow(env, req)
     const ref = String(b.ref || ''), before = await db(env, 'payment_view', { p_ref: ref })
     if (!before) throw new Refuse('NO_SUCH_PAYMENT', 404)
-    if (before.status === 'waiting' && await settle(env, ref) && before.order) ctx.waitUntil(sendQueued(env, 1, [before.order.id]))
+    if (before.status === 'waiting' && await settle(env, ref) && before.order) ctx.waitUntil(sendQueued(env, 8, before.order_ids || [before.order.id]))
     const v = await db(env, 'payment_view', { p_ref: ref })
     if (v.user_id && v.user_id !== uid) throw new Refuse('NO_SUCH_PAYMENT', 404)
-    delete v.user_id; return v
+    v.count = v.order_ids?.length || 1; delete v.order_ids; delete v.user_id; return v
   },
   'GET orders': async ({ env, uid, q }) => db(env, 'my_orders', { p_user: must(uid), p_before: Number(q.get('before')) || null, p_q: (q.get('q') || '').trim().slice(0, 30) }),
   'POST orders/cancel': async ({ env, uid, b }) => {
@@ -227,7 +236,7 @@ const routes = {
     const ref = String(b?.data?.reference || '')
     if (/^bdp-[0-9]+-[0-9a-f]{32}$/.test(ref)) { for (const y of await db(env, 'payout_by_ref', { p_ref: ref })) await checkPayout(env, y); return { received: true } }
     const v = /^BD[TG][0-9A-F]{12}$/.test(ref) && await db(env, 'payment_view', { p_ref: ref })
-    if (v && v.status === 'waiting' && await settle(env, ref) && v.order) ctx.waitUntil(sendQueued(env, 1, [v.order.id]))
+    if (v && v.status === 'waiting' && await settle(env, ref) && v.order) ctx.waitUntil(sendQueued(env, 8, v.order_ids || [v.order.id]))
     return { received: true }
   },
   'POST hook/datamart': async ({ env, b }) => {

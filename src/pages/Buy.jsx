@@ -9,7 +9,7 @@ export default function Buy({ shop, me, store, refresh, go }) {
   const [email, setEmail] = useState(''), [ask, setAsk] = useState(null), [error, setError] = useState('')
   const s = shop.settings, ofKind = shop.products.filter(p => p.kind === kind)
   const list = kind === 'checker' ? ofKind : ofKind.filter(p => p.network === net), p = list.find(x => x.id === pick)
-  const n = kind === 'checker' ? qty : 1, total = p ? p.price * n : 0, fee = me ? 0 : Math.ceil(total * s.fee_percent / 100)
+  const n = kind === 'checker' ? qty : 1, total = p ? p.price * n : 0, short = !!me && me.balance < total, fee = me && !short ? 0 : Math.ceil(total * s.fee_percent / 100)
   const other = kind !== 'checker' && phoneOk(phone) && guessNet(tidy(phone)) && guessNet(tidy(phone)) !== net ? guessNet(tidy(phone)) : null
   const choose = f => { f(); setPick(null); setError('') }
   function review() {
@@ -23,11 +23,11 @@ export default function Buy({ shop, me, store, refresh, go }) {
     try {
       const item = { product_id: p.id, phone: tidy(phone), qty: n }
       if (!me) return goPay(await call('POST', store ? 'store/buy' : 'guest-buy', { ...item, ...(store ? { slug: store.slug, price: p.price } : {}), email, sure: ask.sure }))
+      if (short) return goPay(await call('POST', 'momo-buy', { items: [item], sure: ask.sure }))
       const r = await call('POST', 'buy', { items: [item], key: ask.key, sure: ask.sure })
       await refresh(); setAsk({ done: r.refs[0], checker: kind === 'checker' }); setPick(null); setPhone(''); setQty(1)
     } catch (e) { setAsk(a => ({ ...a, error: e.message, sure: e.code === 'NUMBER_WARNING' || a.sure, warned: e.code === 'NUMBER_WARNING' })) }
   }
-  const short = me && me.balance < total
   return <div className="buy">
     <section className="pick">
       {!me && <h1>Buy data for any network in Ghana</h1>}
@@ -45,7 +45,7 @@ export default function Buy({ shop, me, store, refresh, go }) {
       {!me && <Field label="Your email" hint="For your payment receipt."><input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></Field>}
       <dl className="sum"><div><dt>Price</dt><dd>{cedis(total)}</dd></div>{fee > 0 && <div><dt>Payment charge</dt><dd>{cedis(fee)}</dd></div>}{me && <div><dt>Your wallet</dt><dd>{cedis(me.balance)}</dd></div>}</dl>
       <Bad>{error}</Bad>
-      {!s.shop_open ? <p className="note">Buying is paused at the moment. Please check back soon.</p> : p && short ? <button className="main" onClick={() => go('wallet')}>Add money to your wallet</button> :
+      {!s.shop_open ? <p className="note">Buying is paused at the moment. Please check back soon.</p> : p && short ? <><p className="note">Your wallet does not have enough for this. You can pay for it with mobile money now.</p><button className="main" onClick={review}>Pay {cedis(total + fee)} with mobile money</button><button className="small wide" onClick={() => go('wallet')}>Add money to your wallet instead</button></> :
         <button className="main" onClick={review}>{me || store ? 'Buy' : 'Buy without an account'}{total ? ' · ' + cedis(total + fee) : ''}</button>}
       {me && kind === 'data' && <button className="link" onClick={() => go('bulk')}>Buy for many numbers at once</button>}
       {!me && !store && <p className="quiet">Buy often? <button className="link" onClick={() => go('signup')}>Create a free account</button> for a wallet and your full order history.</p>}
@@ -55,7 +55,7 @@ export default function Buy({ shop, me, store, refresh, go }) {
         <p className={'check ' + (kind === 'checker' ? 'exam' : net)}><b>{p?.name}{n > 1 ? ` × ${n}` : ''}</b><span>{tidy(phone).replace(/(\d{3})(\d{3})(\d{4})/, '$1 $2 $3')}</span></p>
         {p?.detail && <p>{p.detail}</p>}<p>Data sent to a wrong number cannot be taken back.</p>
         {ask.warned ? <p className="note">{ask.error} It can take up to 72 hours to arrive, or be refused and refunded.</p> : <Bad>{ask.error}</Bad>}
-        <Go onClick={pay}>{ask.warned ? 'Buy anyway' : me ? 'Pay ' + cedis(total) + ' from wallet' : 'Pay ' + cedis(total + fee) + ' with Paystack'}</Go></>}
+        {short && <p>Paystack opens so you can approve it on your phone. If the order cannot be delivered, {cedis(total)} goes to your BINGIDATA wallet.</p>}<Go onClick={pay}>{ask.warned ? 'Buy anyway' : short ? 'Pay ' + cedis(total + fee) + ' with mobile money' : me ? 'Pay ' + cedis(total) + ' from wallet' : 'Pay ' + cedis(total + fee) + ' with Paystack'}</Go></>}
     </Sheet>}
   </div>
 }
