@@ -127,7 +127,10 @@ async function checkOrder(env, o) { await record(env, o, await dm.lookUp(env, o,
 async function refreshCatalogue(env) {
   const c = await dm.catalogue(env)
   const n = (c.data ? await db(env, 'sync_products', { p_kind: 'data', p_items: c.data }) : 0) + (c.checker ? await db(env, 'sync_products', { p_kind: 'checker', p_items: c.checker }) : 0)
-  return { count: n, note: c.note, left: c.left }
+  // Kept apart, so that a missing 004_mashup.sql cannot stop the other lists.
+  let mashups = 0, note = c.note
+  if (c.mashup?.length) try { mashups = await db(env, 'sync_mashup', { p_items: c.mashup }) } catch { note = [note, 'Mashup: run database/004_mashup.sql in Supabase, then read the list again.'].filter(Boolean).join(' ') }
+  return { count: n + mashups, note, left: c.left }
 }
 
 // Runs every minute. The numbers keep it inside Cloudflare's free limit of 50 outside calls per run.
@@ -205,7 +208,7 @@ const routes = {
   'POST orders/cancel': async ({ env, uid, b }) => {
     const ref = String(b.ref || ''), c = await db(env, 'cancel_queued', { p_user: must(uid), p_ref: ref })
     if (!c.done) {
-      if (c.status !== 'processing' || c.kind !== 'data' || !c.supplier_ref || !await dm.cancel(env, c.supplier_ref)) throw new Refuse('TOO_LATE')
+      if (c.status !== 'processing' || c.kind === 'checker' || !c.supplier_ref || !await dm.cancel(env, c.supplier_ref)) throw new Refuse('TOO_LATE')
       await db(env, 'update_order', { p_id: c.id, p_status: 'failed', p_supplier_ref: null, p_message: 'Cancelled by the customer', p_codes: null })
     }
     return db(env, 'my_order', { p_user: uid, p_ref: ref })

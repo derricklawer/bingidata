@@ -6,6 +6,9 @@
 //   'unsure'  No clear answer. It MAY have been bought, so it must never be refunded or re-bought with a new key
 const HOST = 'https://api.datamartgh.shop'
 export const NETWORKS = { MTN: 'YELLO', Telecel: 'TELECEL', AT: 'AT_PREMIUM' }
+// MTN mashup. Not in DataMart's guide, but it is in their live list. Its "capacity" is the size in cedis, NOT gigabytes:
+// 10 is the GHS 10 mashup with about 511MB, minutes and SMS. What is inside comes from the list their own website uses.
+const MASHUP = 'MTN_COMBO'
 const NAMES = Object.fromEntries(Object.entries(NETWORKS).map(([a, b]) => [b, a]))
 const pesewas = v => Math.round(Number(v) * 100)
 
@@ -37,9 +40,9 @@ const cards = d => (d.cards || [d]).filter(c => c.serialNumber || c.pin).map(c =
 
 export async function sendOrder(env, o, sms) {
   const ref = supplierRef(env, o)
-  if (o.kind === 'data') {
+  if (o.kind !== 'checker') {
     const r = await call(env, '/api/developer/purchase', { method: 'POST', key: `${ref}-${o.attempt}`,
-      body: { phoneNumber: o.phone, network: NETWORKS[o.network], capacity: o.supplier_code, gateway: 'wallet', ref } })
+      body: { phoneNumber: o.phone, network: o.kind === 'mashup' ? MASHUP : NETWORKS[o.network], capacity: o.supplier_code, gateway: 'wallet', ref } })
     const j = judge(r); if (j.result !== 'ok') return j
     const d = r.json.data || {}
     return { result: 'ok', status: STATUS[d.orderStatus] || 'processing', supplier_ref: d.orderReference || ref, message: d.orderStatus || '', cost: d.price != null ? pesewas(d.price) : null, balance: d.balanceAfter }
@@ -54,7 +57,7 @@ export async function sendOrder(env, o, sms) {
 
 // Finds out what happened to an order that was sent before.
 export async function lookUp(env, o, sms) {
-  if (o.kind === 'data') {
+  if (o.kind !== 'checker') {
     // Same key, so DataMart gives back its first answer and does not charge twice (they remember keys for 24 hours).
     if (o.status === 'check') return sendOrder(env, o, sms)
     const r = await call(env, '/api/developer/order-status/' + encodeURIComponent(o.supplier_ref))
@@ -99,15 +102,22 @@ function why(env, r) {
 // size or price, is left out, and one line is kept for each size, so that one odd line cannot stop the whole list.
 const fair = p => p.cost > 0 && p.cost <= 1000000 // up to GHS 10,000
 const tidy = list => [...new Map(list.filter(p => p.code && p.code !== 'undefined' && fair(p)).map(p => [p.network + ' ' + p.code, p])).values()]
+function inside(c) {
+  const mb = Number(c.mb), size = mb >= 1000 ? `${+(mb / 1000).toFixed(2)}GB` : `${mb}MB`
+  return { name: `MTN Mashup ${size}`, detail: [c.onnetMins && `${c.onnetMins} MTN minutes`, c.offnetMins && `${c.offnetMins} minutes to other networks`, c.sms && `${c.sms} SMS`, c.validityDays && `lasts ${c.validityDays} days`].filter(Boolean).join(', ') }
+}
 export async function catalogue(env) {
-  const [a, b] = await Promise.all([call(env, '/api/developer/data-packages'), call(env, '/api/checkers/products')])
+  const [a, b, m] = await Promise.all([call(env, '/api/developer/data-packages'), call(env, '/api/checkers/products'), call(env, '/api/combo/packages')])
   const packs = !a.ok ? [] : Array.isArray(a.json.data) ? a.json.data : Object.entries(a.json.data || {}).flatMap(([net, l]) => Array.isArray(l) ? l.map(p => ({ ...p, network: net })) : [])
   const all = packs.filter(p => NAMES[p.network]).map(p => (
     { network: NAMES[p.network], name: `${NAMES[p.network]} ${p.capacity}GB`, code: String(p.capacity), cost: pesewas(p.price), sort: Number(p.capacity) || 0, in_stock: p.inStock !== false }))
   const data = a.ok ? tidy(all) : null, left = all.filter(p => p.code !== 'undefined' && !fair(p)).map(p => p.name)
+  const boxes = new Map(m.ok && Array.isArray(m.json.data) ? m.json.data.filter(c => c.mb > 0).map(c => [String(c.cost), c]) : [])
+  const mashup = !a.ok ? null : tidy(packs.filter(p => p.network === MASHUP).map(p => { const c = boxes.get(String(p.capacity))
+    return { network: 'MTN', code: String(p.capacity), cost: pesewas(p.price), in_stock: p.inStock !== false && m.json?.open !== false, ...(c ? inside(c) : { name: '', detail: '' }) } }))
   const checker = !b.ok ? null : tidy((Array.isArray(b.json.data) ? b.json.data : []).map(p => ({ network: 'WAEC', name: p.name + ' result checker', code: String(p.name), cost: pesewas(p.price), in_stock: !!p.inStock })))
   const notes = [!a.ok ? 'Data bundles: ' + why(env, a) : !data.length ? 'Data bundles: DataMart accepted the key but its list was empty.' : '', !b.ok ? 'Result checkers: ' + why(env, b) : !checker.length ? 'Result checkers: DataMart accepted the key but its list was empty.' : '']
-  return { data, checker, left, note: !a.ok && !b.ok && why(env, a) === why(env, b) ? why(env, a) : notes.filter(Boolean).join(' ') }
+  return { data, checker, mashup, left, note: !a.ok && !b.ok && why(env, a) === why(env, b) ? why(env, a) : notes.filter(Boolean).join(' ') }
 }
 
 // Numbers MTN is likely to refuse. Nothing is charged. If DataMart is busy we simply do not warn.
