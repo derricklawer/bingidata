@@ -38,7 +38,7 @@ export default function App() {
   return <><header className="top"><a className="brand" href="#buy"><img src={mark} alt="" />BINGIDATA</a><nav className="wide-nav" aria-label="Pages">{nav.map(link)}</nav>{me && <a className="purse" href="#wallet">{cedis(me.balance)}</a>}</header>
     {boss && <nav className="boss" aria-label="Administrator">{BOSS.map(link)}</nav>}
     {s.notice && <p className="notice">{s.notice}</p>}
-    <main>{at === 'join' ? <Invite code={join} {...props} drop={() => { kept.set(''); setJoin(null) }} /> : at === 'paid' ? <Paid key={pay} payRef={pay} {...props} /> : Page ? <Page {...props} /> : <SignIn key={at} mode={at} go={go} done={() => { setRecover(false); go('buy') }} />}</main>
+    <main>{at === 'join' ? <Invite code={join} {...props} drop={() => { kept.set(''); setJoin(null) }} /> : at === 'paid' ? <Paid key={pay} payRef={pay} {...props} drop={() => { kept.set(''); setJoin(null) }} /> : Page ? <Page {...props} /> : <SignIn key={at} mode={at} go={go} done={() => { setRecover(false); go('buy') }} />}</main>
     <footer><p>{s.support_phone && <>Help: <a href={'tel:' + s.support_phone}>{s.support_phone}</a> </>}{s.whatsapp && <a href={'https://wa.me/' + s.whatsapp.replace(/\D/g, '').replace(/^0/, '233')} target="_blank" rel="noreferrer">WhatsApp us</a>}</p><p>BINGIDATA sells bundles for MTN, Telecel and AT. It is not owned by any of the networks.</p></footer>
     {demo && demo(me, setPage)}
     <nav className="foot" aria-label="Pages">{nav.map(link)}</nav></>

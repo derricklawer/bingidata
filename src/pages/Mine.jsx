@@ -58,25 +58,29 @@ export function Track() {
     {o && <ul className="rows"><li><OrderRow o={o} /><Cards codes={o.codes} /></li></ul>}</div>
 }
 
-export function Paid({ payRef, me, refresh, go }) {
+export function Paid({ payRef, me, refresh, go, drop }) {
   const [v, setV] = useState(null), [error, setError] = useState(''), [tries, setTries] = useState(0)
+  const joined = v?.joining, open = joined === 'open' && v.status === 'paid'
   const over = v && v.status !== 'waiting' && (!v.order || !['queued', 'processing'].includes(v.order.status))
   useEffect(() => { let on = true; call('POST', 'payment', { ref: payRef }).then(x => { if (on) { setV(x); setError(''); if (x.status === 'paid') refresh() } }, e => on && setError(e.message)); return () => { on = false } }, [tries, !!me]) // eslint-disable-line
   useEffect(() => { if (over || tries > 20) return; const t = setTimeout(() => setTries(n => n + 1), tries < 5 ? 4000 : 15000); return () => clearTimeout(t) }, [tries, over])
   return <div className="narrow"><h1>{!v || v.status === 'waiting' ? 'Checking your payment' : v.status === 'paid' ? 'Payment received' : 'There is a problem with this payment'}</h1>
-    {(!v || v.status === 'waiting') && <p>If you approved it on your phone, this takes a few seconds. You can also leave this page: your {v?.order ? 'order goes out' : 'money is added'} as soon as the payment arrives.</p>}
+    {(!v || v.status === 'waiting') && <p>If you approved it on your phone, this takes a few seconds. You can also leave this page: your {v?.order ? 'order goes out' : joined ? 'request goes in' : 'money is added'} as soon as the payment arrives.</p>}
     {v?.status === 'mismatch' && <p>The amount paid does not match. Contact support with the reference {v.ref}.</p>}
-    {v?.status === 'paid' && !v.order && <p>{cedis(v.amount)} is in your wallet.</p>}
+    {v?.status === 'paid' && !v.order && !joined && <p>{cedis(v.amount)} is in your wallet.</p>}
+    {v?.status === 'paid' && joined && <p>{{ open: `Welcome. You are now ${me?.role === 'subagent' ? 'a subagent' : 'an agent'}, and your store is ready to set up.`, paid: 'Your request is with BINGIDATA. Your store opens as soon as it is approved.', refund_due: 'This fee was not needed, so the money will be sent back to you.' }[joined]}</p>}
+    {v?.status === 'refunded' && <p>This payment was sent back to you.</p>}
     {v?.order && v.status !== 'waiting' && <><ul className="rows"><li><OrderRow o={v.order} /><Cards codes={v.order.codes} /></li></ul><p>Keep this reference to track your order: <b>{v.order.ref}</b> <Copy text={v.order.ref} /></p>{v.count > 1 && <p>This is the first of the {v.count} orders you paid for. The rest are on the Orders page.</p>}{me && <button className="small wide" onClick={() => go('orders')}>See my orders</button>}</>}
-    <Bad>{error}</Bad><button className="main" onClick={() => go(v?.order || !me ? 'buy' : 'wallet')}>{v?.order || !me ? 'Buy again' : 'Go to my wallet'}</button></div>
+    <Bad>{error}</Bad><button className="main" onClick={() => { if (open) { drop?.(); return go('store') } go(v?.order || joined || !me ? 'buy' : 'wallet') }}>{open ? 'Set up my store' : joined ? 'Go to BINGIDATA' : v?.order || !me ? 'Buy again' : 'Go to my wallet'}</button></div>
 }
 
 export function Account({ me, shop, refresh, go }) {
   const [name, setName] = useState(me.full_name), [phone, setPhone] = useState(me.phone), [msg, setMsg] = useState(''), [error, setError] = useState(''), wa = shop.settings.whatsapp.replace(/\D/g, '').replace(/^0/, '233')
+  const join = shop.settings.agent_fee || 0, charge = Math.ceil(join * shop.settings.fee_percent / 100), [joinError, setJoinError] = useState('')
   return <><h1>My account</h1><div className="two"><section className="box"><h2>{me.email}</h2><Field label="Full name"><input value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Phone number"><input inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} /></Field><Bad>{error}</Bad><Good>{msg}</Good>
     <Go onClick={async () => { setMsg(''); setError(''); try { await call('POST', 'me', { full_name: name, phone }); await refresh(); setMsg('Saved.') } catch (e) { setError(e.message) } }}>Save</Go></section>
     <section className="box"><h2>{me.role === 'customer' ? 'Become an agent' : me.role === 'subagent' ? 'You are a subagent' : 'You buy at agent prices'}</h2><p>{me.role === 'customer' ? 'Agents pay lower prices, open their own store with their own prices, and can have subagents.' : 'You can also connect your own website or app.'}</p>
-      {me.role === 'customer' ? wa ? <a className="button" href={`https://wa.me/${wa}?text=${encodeURIComponent('Hello BINGIDATA, I would like to become an agent. My account is ' + me.email)}`} target="_blank" rel="noreferrer">Ask on WhatsApp</a> : <p>Contact BINGIDATA support to ask.</p> : <button className="main" onClick={() => go('api')}>API keys and guide</button>}
+      {me.role === 'customer' ? me.joining ? <p className="note">Your joining fee is paid. Your store opens as soon as BINGIDATA approves your request.</p> : join > 0 ? <><dl className="sum"><div><dt>Joining fee, paid once</dt><dd>{cedis(join)}</dd></div>{charge > 0 && <div><dt>Payment charge</dt><dd>{cedis(charge)}</dd></div>}</dl>{shop.settings.agent_approval && <p>BINGIDATA looks at your request after you pay. If it is refused, your money is sent back.</p>}<Bad>{joinError}</Bad><Go onClick={async () => { setJoinError(''); try { goPay(await call('POST', 'join', {})) } catch (e) { setJoinError(e.message) } }}>Pay {cedis(join + charge)} and become an agent</Go></> : wa ? <a className="button" href={`https://wa.me/${wa}?text=${encodeURIComponent('Hello BINGIDATA, I would like to become an agent. My account is ' + me.email)}`} target="_blank" rel="noreferrer">Ask on WhatsApp</a> : <p>Contact BINGIDATA support to ask.</p> : <button className="main" onClick={() => go('api')}>API keys and guide</button>}
       {me.role === 'customer' && me.earnings !== 0 && <button className="small wide" onClick={() => go('earnings')}>My earnings: {cedis(me.earnings)}</button>}
       <Go className="small wide" onClick={() => auth.signOut()}>Sign out</Go></section></div></>
 }

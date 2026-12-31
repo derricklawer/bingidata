@@ -17,6 +17,7 @@ const WORDS = {
   BAD_STORE_NAME: 'The store name needs 3 to 40 characters. The link needs 3 to 30 small letters or numbers.', NAME_NOT_ALLOWED: 'That name could be mistaken for BINGIDATA or another company. Choose your own.', NAME_TAKEN: 'Another store already uses that link. Choose a different one.',
   BELOW_YOUR_PRICE: 'A price is below what you pay. Prices must be the same or higher.', PRICE_TOO_HIGH: 'A price is more than 10 times the normal price. Check it.', NOT_ENOUGH_EARNINGS: 'You do not have that much in earnings.', NAME_NEEDED: 'Write the name on the mobile money account.',
   BAD_NETWORK: 'Choose the network of the mobile money number.', BAD_PAYOUT: 'That amount is below the smallest payout, or above GH₵ 50,000.', BAD_CODE: 'Paystack did not accept that code. Check it and try again.',
+  NO_JOINING_FEE: 'There is no joining fee to pay. Contact BINGIDATA support to become an agent.', ALREADY_PAID: 'You have already paid. BINGIDATA is looking at your request.', PAY_FIRST: 'The joining fee must be paid first. Refresh the page.',
   BAD_INVITE: 'This invitation no longer works. Ask the agent for a new link.', ALREADY_SELLING: 'This account is already an agent or subagent.',
   NUMBER_WARNING: 'The network may refuse this number. It could be a new SIM or not registered.', NEED_KEY: 'Send an X-Idempotency-Key header of 8 to 100 characters, a new one for each purchase.',
 }
@@ -189,6 +190,8 @@ const routes = {
   },
   'GET invite': async ({ env, q, req }) => { await slow(env, req); const v = await db(env, 'invite_view', { p_code: q.get('code') || '' }); if (!v) throw new Refuse('BAD_INVITE', 404); return v },
   'POST invite': async ({ env, uid, b }) => db(env, 'join_agent', { p_user: must(uid), p_code: String(b.code || '') }),
+  // The joining fee. The account changes only when Paystack confirms the money.
+  'POST join': async ({ env, uid, b, origin, req }) => { must(uid); await slow(env, req); return payPage(env, await db(env, 'start_joining', { p_user: uid, p_code: String(b.code || '') }), origin) },
   'GET my/store': async ({ env, uid }) => db(env, 'my_store', { p_user: must(uid) }),
   'POST my/store': async ({ env, uid, b }) => db(env, 'save_store', { p_user: must(uid), p_slug: String(b.slug || ''), p_name: String(b.name || ''), p_whatsapp: String(b.whatsapp || ''), p_notice: String(b.notice || ''), p_open: b.open !== false }),
   'POST my/invite': async ({ env, uid }) => db(env, 'new_invite', { p_user: must(uid) }),
@@ -235,7 +238,7 @@ const routes = {
   'POST hook/paystack': async ({ env, b, ctx }) => {
     const ref = String(b?.data?.reference || '')
     if (/^bdp-[0-9]+-[0-9a-f]{32}$/.test(ref)) { for (const y of await db(env, 'payout_by_ref', { p_ref: ref })) await checkPayout(env, y); return { received: true } }
-    const v = /^BD[TG][0-9A-F]{12}$/.test(ref) && await db(env, 'payment_view', { p_ref: ref })
+    const v = /^BD[TGJ][0-9A-F]{12}$/.test(ref) && await db(env, 'payment_view', { p_ref: ref })
     if (v && v.status === 'waiting' && await settle(env, ref) && v.order) ctx.waitUntil(sendQueued(env, 8, v.order_ids || [v.order.id]))
     return { received: true }
   },
@@ -284,6 +287,8 @@ const routes = {
     await readTransfer(env, y, r.data); return db(env, 'admin_payouts', { p_admin: uid })
   },
   'GET admin/paystack': async ({ env, uid }) => { await db(env, 'admin_check', { p_admin: must(uid) }); const l = await paystack(env, '/balance'); return { balance: l?.find(x => x.currency === 'GHS')?.balance ?? null } },
+  'GET admin/joinings': async ({ env, uid }) => db(env, 'admin_joinings', { p_admin: must(uid) }),
+  'POST admin/joinings': async ({ env, uid, b }) => db(env, 'admin_decide_joining', { p_admin: must(uid), p_ref: String(b.ref || ''), p_yes: b.yes === true }),
   'GET admin/settings': async ({ env, uid }) => db(env, 'admin_settings', { p_admin: must(uid) }),
   'POST admin/settings': async ({ env, uid, b }) => db(env, 'admin_save_settings', { p_admin: must(uid), p: b }),
 }

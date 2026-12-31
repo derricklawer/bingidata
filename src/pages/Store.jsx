@@ -1,6 +1,6 @@
 // Pages for agents and subagents: their store, prices, orders, team and earnings. And the store itself, as customers see it.
 import { useEffect, useState } from 'react'
-import { call } from '@api'
+import { call, goPay } from '@api'
 import { cedis, toPesewas, when, Field, Bad, Good, Go, Status, Copy, Loading, useLoad, Tabs, NETS, tidy, phoneOk, guessNet, Icon } from '../ui.jsx'
 import Buy from './Buy.jsx'
 import { Track, Paid } from './Mine.jsx'
@@ -81,9 +81,9 @@ export const Pay = ({ s }) => <span className={'status s-' + { asked: 'processin
 export function Invite({ code, me, go, refresh, drop }) {
   const l = useLoad(() => call('GET', 'invite?code=' + encodeURIComponent(code))), [error, setError] = useState('')
   if (!l.data) return l.error ? <div className="narrow"><h1>Invitation</h1><Bad>{l.error}</Bad><button className="main" onClick={() => { drop(); go('buy') }}>Go to BINGIDATA</button></div> : <Loading />
-  return <div className="narrow"><h1>{l.data.name} invites you to sell data bundles</h1><p>As a subagent you get your own store with your own prices. You keep the difference between your price and what you pay.</p><p>{l.data.name} sets the prices you pay, and earns from what you buy and sell.</p><Bad>{error}</Bad>
+  return <div className="narrow"><h1>{l.data.name} invites you to sell data bundles</h1><p>As a subagent you get your own store with your own prices. You keep the difference between your price and what you pay.</p><p>{l.data.name} sets the prices you pay, and earns from what you buy and sell.</p>{l.data.fee > 0 && me?.role !== 'agent' && me?.role !== 'subagent' && <p className="note">There is a joining fee of {cedis(l.data.fee)}, paid once to BINGIDATA.{l.data.charge > 0 && ` Payment charge: ${cedis(l.data.charge)}.`}</p>}<Bad>{error}</Bad>
     {!me ? <><button className="main" onClick={() => go('signup')}>Create an account</button><button className="small wide" onClick={() => go('signin')}>I already have an account</button></> : me.role !== 'customer' ? <><p className="note">This account is already {me.role === 'subagent' ? 'a subagent' : 'an agent'}, so it cannot join.</p><button className="main" onClick={() => { drop(); go('buy') }}>Continue</button></> :
-      <><Go onClick={async () => { setError(''); try { await call('POST', 'invite', { code }); await refresh(); drop(); go('store') } catch (e) { setError(e.message) } }}>Become a subagent</Go><button className="small wide" onClick={() => { drop(); go('buy') }}>No, only buy</button></>}</div>
+      <><Go onClick={async () => { setError(''); try { if (l.data.fee > 0) return goPay(await call('POST', 'join', { code })); await call('POST', 'invite', { code }); await refresh(); drop(); go('store') } catch (e) { setError(e.message) } }}>{l.data.fee > 0 ? `Pay ${cedis(l.data.fee + (l.data.charge || 0))} and become a subagent` : 'Become a subagent'}</Go><button className="small wide" onClick={() => { drop(); go('buy') }}>No, only buy</button></>}</div>
 }
 
 // What an agent's customers see.
